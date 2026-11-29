@@ -816,10 +816,7 @@ public final class PlaybackActivity extends Activity {
                     }
                     @Override public boolean onDoubleTap(MotionEvent event) {
                         if (locked || player == null) return true;
-                        float fraction = event.getX() / Math.max(1, stage.getWidth());
-                        if (fraction < .37f) jump(-10000);
-                        else if (fraction > .63f) jump(10000);
-                        else toggle();
+                        toggle();
                         return true;
                     }
                     @Override public void onLongPress(MotionEvent event) {

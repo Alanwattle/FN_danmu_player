@@ -196,7 +196,7 @@ public final class LibraryActivity extends Activity {
         bar.setBackgroundColor(0xff11131c);
         ui.pad(bar, 15, 0, 15, 0);
         String[] keys = {"home", "library", "search", "settings"};
-        String[] labels = {"首页", "片库", "搜索", "连接"};
+        String[] labels = {"首页", "片库", "搜索", "设置"};
         String[] icons = {"home", "grid", "search", "plug"};
         for (int i = 0; i < keys.length; i++) {
             String key = keys[i];
@@ -924,7 +924,8 @@ public final class LibraryActivity extends Activity {
         body.requestFocus();
         brand(body);
         ui.space(body, 9);
-        heading(body, welcome ? "你的私人放映室" : "服务连接", "连接飞牛影视，在手机上看自己的片库。");
+        heading(body, welcome ? "你的私人放映室" : "设置",
+                welcome ? "连接飞牛影视，在手机上看自己的片库。" : "连接服务并管理播放体验。");
         ui.space(body, 13);
         if (welcome) {
             body.addView(ui.button("先体验示例片库", "play", false, this::enterDemo));
@@ -1016,6 +1017,77 @@ public final class LibraryActivity extends Activity {
         danmu.addView(test[0], new LinearLayout.LayoutParams(-1, ui.dp(45)));
         ui.space(danmu, 8);
         danmu.addView(result);
+
+        ui.space(body, 16);
+        settingsSection(body, "播放器", "播放与画面行为");
+        settingRow(body, "自动连播", preferences.values.getBoolean("play.autonext", true)
+                        ? "剧集结束后自动播放下一集" : "播放结束后停留在当前集", "play",
+                () -> {
+                    boolean enabled = !preferences.values.getBoolean("play.autonext", true);
+                    preferences.values.edit().putBoolean("play.autonext", enabled).apply();
+                    settings(false);
+                });
+        settingRow(body, "默认方向", preferences.values.getBoolean("play.portrait", false)
+                        ? "竖屏进入播放器" : "横屏进入播放器", "full",
+                () -> {
+                    boolean portrait = !preferences.values.getBoolean("play.portrait", false);
+                    preferences.values.edit().putBoolean("play.portrait", portrait).apply();
+                    settings(false);
+                });
+        int resize = Math.max(0, Math.min(2, preferences.values.getInt("play.resize", 0)));
+        settingRow(body, "画面比例", new String[]{"适应画面", "裁切填满", "拉伸填满"}[resize], "full",
+                () -> chooseSetting("画面比例", new String[]{"适应画面", "裁切填满", "拉伸填满"}, resize,
+                        which -> {
+                            preferences.values.edit().putInt("play.resize", which).apply();
+                            settings(false);
+                        }));
+        settingRow(body, "解码模式", preferences.values.getBoolean("play.software", false)
+                        ? "系统软解优先" : "自动选择", "play",
+                () -> chooseSetting("解码模式", new String[]{"自动选择", "系统软解优先"},
+                        preferences.values.getBoolean("play.software", false) ? 1 : 0,
+                        which -> {
+                            preferences.values.edit().putBoolean("play.software", which == 1).apply();
+                            settings(false);
+                        }));
+        settingRow(body, "双击手势", "画面任意位置双击暂停或播放", "more", null);
+
+        ui.space(body, 16);
+        settingsSection(body, "弹幕", "默认显示和样式");
+        settingRow(body, "弹幕显示", preferences.values.getBoolean("comments.enabled", true)
+                        ? "进入播放器时显示" : "进入播放器时隐藏", "chat",
+                () -> {
+                    boolean enabled = !preferences.values.getBoolean("comments.enabled", true);
+                    preferences.values.edit().putBoolean("comments.enabled", enabled).apply();
+                    settings(false);
+                });
+        settingRow(body, "弹幕样式", "不透明度、范围、字号和时间偏移", "chat",
+                () -> new AlertDialog.Builder(this).setTitle("弹幕样式")
+                        .setMessage("播放时打开播放器底部的“调节”即可修改弹幕样式和匹配片源。")
+                        .setPositiveButton("知道了", null).show());
+
+        ui.space(body, 16);
+        settingsSection(body, "数据与关于", "本机数据和版本信息");
+        settingRow(body, "清理封面缓存", "释放本次运行期间缓存的封面图片", "close", () -> {
+            pictures.evictAll();
+            toast("封面缓存已清理");
+        });
+        settingRow(body, "恢复播放与弹幕默认设置", "清除本机保存的播放和弹幕偏好", "close", () ->
+                new AlertDialog.Builder(this).setTitle("恢复默认设置？")
+                        .setMessage("播放方向、画面比例、解码模式、自动连播和弹幕样式会恢复默认值。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("恢复", (dialog, which) -> {
+                            preferences.values.edit()
+                                    .remove("play.autonext").remove("play.portrait")
+                                    .remove("play.resize").remove("play.software")
+                                    .remove("comments.enabled").remove("comments.opacity")
+                                    .remove("comments.area").remove("comments.size")
+                                    .remove("comments.offset").apply();
+                            settings(false);
+                        }).show());
+        settingRow(body, "关于潮汐放映", "版本 " + appVersion() + " · Android 原生客户端", "info",
+                () -> new AlertDialog.Builder(this).setTitle("潮汐放映")
+                        .setMessage("版本 " + appVersion() + "\n连接飞牛影视和 danmu_api 的原生 Android 客户端。")
+                        .setPositiveButton("关闭", null).show());
         ui.space(body, 13);
         if (!welcome) {
             if (!demo) body.addView(ui.button("体验示例片库", "play", false, this::enterDemo));
@@ -1027,6 +1099,50 @@ public final class LibraryActivity extends Activity {
             else body.addView(ui.button("返回示例片库", "grid", false, this::home));
         }
         ui.space(body, 23);
+    }
+
+    private void settingsSection(LinearLayout body, String title, String subtitle) {
+        body.addView(ui.text(title, 19, Ui.TEXT, true));
+        ui.space(body, 4);
+        body.addView(ui.text(subtitle, 12, Ui.MUTED, false));
+        ui.space(body, 8);
+    }
+
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+            return "1.2.0";
+        }
+    }
+
+    private void settingRow(LinearLayout body, String title, String subtitle, String icon, Runnable action) {
+        LinearLayout row = ui.row();
+        ui.pad(row, 12, 9, 12, 9);
+        FrameLayout badge = new FrameLayout(this);
+        badge.setBackground(ui.filled(0xff27213d, 10, 0));
+        badge.addView(ui.icon(icon, Ui.ACCENT), new FrameLayout.LayoutParams(ui.dp(20), ui.dp(20), Gravity.CENTER));
+        row.addView(badge, new LinearLayout.LayoutParams(ui.dp(39), ui.dp(39)));
+        ui.gap(row, 11);
+        LinearLayout words = ui.column();
+        words.addView(ui.text(title, 14, Ui.TEXT, true));
+        ui.space(words, 4);
+        TextView detail = ui.text(subtitle, 11, Ui.MUTED, false);
+        detail.setMaxLines(2);
+        detail.setEllipsize(TextUtils.TruncateAt.END);
+        words.addView(detail);
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        if (action != null) row.addView(ui.icon("right", Ui.MUTED), new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
+        if (action != null) ui.click(row, Ui.PANEL, 12, Ui.STROKE, action);
+        body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        ui.space(body, 8);
+    }
+
+    private void chooseSetting(String title, String[] options, int selected, Result<Integer> action) {
+        new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(options, selected, (dialog, which) -> {
+            dialog.dismiss();
+            action.accept(which);
+        }).setNegativeButton("取消", null).show();
     }
 
     private void enterDemo() {

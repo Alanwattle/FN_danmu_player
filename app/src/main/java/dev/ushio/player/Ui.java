@@ -207,6 +207,11 @@ final class Ui {
                     canvas.drawPoint(12, 12, paint);
                     canvas.drawPoint(19, 12, paint);
                     break;
+                case "info":
+                    canvas.drawCircle(12, 12, 9, paint);
+                    canvas.drawPoint(12, 8, paint);
+                    canvas.drawLine(12, 11, 12, 17, paint);
+                    break;
                 default: canvas.drawCircle(12, 12, 7, paint);
             }
             canvas.restore();

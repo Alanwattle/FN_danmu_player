@@ -2,9 +2,12 @@ package dev.ushio.player;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.os.Build;
 import android.os.Handler;
@@ -16,6 +19,8 @@ import android.text.TextWatcher;
 import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -24,6 +29,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.ViewFlipper;
@@ -1025,21 +1031,21 @@ public final class LibraryActivity extends Activity {
                 () -> {
                     boolean enabled = !preferences.values.getBoolean("play.autonext", true);
                     preferences.values.edit().putBoolean("play.autonext", enabled).apply();
-                    settings(false);
+                    refreshSettings();
                 });
         settingRow(body, "默认方向", preferences.values.getBoolean("play.portrait", false)
                         ? "竖屏进入播放器" : "横屏进入播放器", "full",
                 () -> {
                     boolean portrait = !preferences.values.getBoolean("play.portrait", false);
                     preferences.values.edit().putBoolean("play.portrait", portrait).apply();
-                    settings(false);
+                    refreshSettings();
                 });
         int resize = Math.max(0, Math.min(2, preferences.values.getInt("play.resize", 0)));
         settingRow(body, "画面比例", new String[]{"适应画面", "裁切填满", "拉伸填满"}[resize], "full",
                 () -> chooseSetting("画面比例", new String[]{"适应画面", "裁切填满", "拉伸填满"}, resize,
                         which -> {
                             preferences.values.edit().putInt("play.resize", which).apply();
-                            settings(false);
+                            refreshSettings();
                         }));
         settingRow(body, "解码模式", preferences.values.getBoolean("play.software", false)
                         ? "系统软解优先" : "自动选择", "play",
@@ -1047,7 +1053,7 @@ public final class LibraryActivity extends Activity {
                         preferences.values.getBoolean("play.software", false) ? 1 : 0,
                         which -> {
                             preferences.values.edit().putBoolean("play.software", which == 1).apply();
-                            settings(false);
+                            refreshSettings();
                         }));
         settingRow(body, "双击手势", "画面任意位置双击暂停或播放", "more", null);
 
@@ -1058,12 +1064,9 @@ public final class LibraryActivity extends Activity {
                 () -> {
                     boolean enabled = !preferences.values.getBoolean("comments.enabled", true);
                     preferences.values.edit().putBoolean("comments.enabled", enabled).apply();
-                    settings(false);
+                    refreshSettings();
                 });
-        settingRow(body, "弹幕样式", "不透明度、范围、字号和时间偏移", "chat",
-                () -> new AlertDialog.Builder(this).setTitle("弹幕样式")
-                        .setMessage("播放时打开播放器底部的“调节”即可修改弹幕样式和匹配片源。")
-                        .setPositiveButton("知道了", null).show());
+        settingRow(body, "弹幕样式", "不透明度、范围、字号和时间偏移", "chat", this::danmuStyleSheet);
 
         ui.space(body, 16);
         settingsSection(body, "数据与关于", "本机数据和版本信息");
@@ -1071,23 +1074,10 @@ public final class LibraryActivity extends Activity {
             pictures.evictAll();
             toast("封面缓存已清理");
         });
-        settingRow(body, "恢复播放与弹幕默认设置", "清除本机保存的播放和弹幕偏好", "close", () ->
-                new AlertDialog.Builder(this).setTitle("恢复默认设置？")
-                        .setMessage("播放方向、画面比例、解码模式、自动连播和弹幕样式会恢复默认值。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("恢复", (dialog, which) -> {
-                            preferences.values.edit()
-                                    .remove("play.autonext").remove("play.portrait")
-                                    .remove("play.resize").remove("play.software")
-                                    .remove("comments.enabled").remove("comments.opacity")
-                                    .remove("comments.area").remove("comments.size")
-                                    .remove("comments.offset").apply();
-                            settings(false);
-                        }).show());
+        settingRow(body, "恢复播放与弹幕默认设置", "清除本机保存的播放和弹幕偏好", "close",
+                this::confirmResetSettings);
         settingRow(body, "关于潮汐放映", "版本 " + appVersion() + " · Android 原生客户端", "info",
-                () -> new AlertDialog.Builder(this).setTitle("潮汐放映")
-                        .setMessage("版本 " + appVersion() + "\n连接飞牛影视和 danmu_api 的原生 Android 客户端。")
-                        .setPositiveButton("关闭", null).show());
+                this::aboutSheet);
         ui.space(body, 13);
         if (!welcome) {
             if (!demo) body.addView(ui.button("体验示例片库", "play", false, this::enterDemo));
@@ -1112,7 +1102,7 @@ public final class LibraryActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {
-            return "1.2.0";
+            return "1.2.1";
         }
     }
 
@@ -1139,10 +1129,157 @@ public final class LibraryActivity extends Activity {
     }
 
     private void chooseSetting(String title, String[] options, int selected, Result<Integer> action) {
-        new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(options, selected, (dialog, which) -> {
+        LinearLayout panel = ui.column();
+        Dialog dialog = settingsSheet(title, panel);
+        for (int i = 0; i < options.length; i++) {
+            final int choice = i;
+            sheetOption(panel, options[i], i == selected ? "当前选择" : "", () -> {
+                dialog.dismiss();
+                action.accept(choice);
+            });
+        }
+    }
+
+    private void refreshSettings() {
+        int position = scroll == null ? 0 : scroll.getScrollY();
+        settings(false);
+        if (scroll != null) scroll.post(() -> scroll.scrollTo(0, position));
+    }
+
+    private Dialog settingsSheet(String title, LinearLayout content) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView viewport = new ScrollView(this);
+        viewport.setFillViewport(true);
+        viewport.setVerticalScrollBarEnabled(false);
+        LinearLayout shell = ui.column();
+        ui.pad(shell, 18, 13, 18, 18);
+        shell.setBackground(ui.filled(0xff171a26, 23, Ui.STROKE));
+        LinearLayout header = ui.row();
+        header.addView(ui.text(title, 20, Ui.TEXT, true));
+        ui.stretch(header);
+        header.addView(ui.iconButton("close", "关闭", Ui.TEXT, 0xb4242533, dialog::dismiss),
+                new LinearLayout.LayoutParams(ui.dp(37), ui.dp(37)));
+        shell.addView(header);
+        ui.space(shell, 11);
+        shell.addView(content, new LinearLayout.LayoutParams(-1, -2));
+        viewport.addView(shell);
+        dialog.setContentView(viewport);
+        dialog.setOnDismissListener(window -> {
+            if (scroll != null) scroll.requestFocus();
+        });
+        dialog.show();
+        int height = getResources().getConfiguration().screenHeightDp;
+        int width = getResources().getConfiguration().screenWidthDp;
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            window.setLayout(ui.dp(Math.min(width - 12, 500)), ui.dp(Math.min(height - 28, 560)));
+            window.setDimAmount(.36f);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        return dialog;
+    }
+
+    private void sheetOption(LinearLayout panel, String title, String value, Runnable action) {
+        LinearLayout row = ui.row();
+        ui.pad(row, 11, 10, 11, 10);
+        row.addView(ui.text(title, 14, Ui.TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+        if (!value.isEmpty()) {
+            TextView current = ui.text(value, 12, Ui.ACCENT, false);
+            current.setSingleLine();
+            row.addView(current);
+            ui.gap(row, 8);
+        }
+        row.addView(ui.icon("right", Ui.MUTED), new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
+        ui.click(row, 0xff202333, 10, 0, action);
+        panel.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        ui.space(panel, 6);
+    }
+
+    private void settingSlider(LinearLayout panel, String label, String key,
+                               int min, int max, int fallback, String unit) {
+        LinearLayout row = ui.row();
+        row.addView(ui.text(label, 13, Ui.TEXT, true));
+        ui.stretch(row);
+        int saved = Math.max(min, Math.min(max, preferences.values.getInt(key, fallback)));
+        TextView value = ui.text(saved + unit, 12, Ui.ACCENT, true);
+        row.addView(value);
+        ui.pad(row, 4, 9, 4, 0);
+        panel.addView(row);
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(max - min);
+        slider.setProgress(saved - min);
+        slider.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+        slider.setThumbTintList(ColorStateList.valueOf(Ui.ACCENT));
+        slider.setContentDescription(label);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int next = min + progress;
+                value.setText(next + unit);
+                preferences.values.edit().putInt(key, next).apply();
+            }
+
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        panel.addView(slider, new LinearLayout.LayoutParams(-1, ui.dp(38)));
+        ui.space(panel, 4);
+    }
+
+    private void danmuStyleSheet() {
+        LinearLayout panel = ui.column();
+        Dialog dialog = settingsSheet("弹幕样式", panel);
+        settingSlider(panel, "不透明度", "comments.opacity", 10, 100, 82, "%");
+        settingSlider(panel, "显示范围", "comments.area", 20, 100, 50, "%");
+        settingSlider(panel, "字体大小", "comments.size", 12, 34, 19, "");
+        settingSlider(panel, "时间偏移（正值延后）", "comments.offset", -120, 120, 0, " 秒");
+        sheetOption(panel, "恢复弹幕默认设置", "", () -> {
+            preferences.values.edit().remove("comments.opacity").remove("comments.area")
+                    .remove("comments.size").remove("comments.offset").apply();
             dialog.dismiss();
-            action.accept(which);
-        }).setNegativeButton("取消", null).show();
+            danmuStyleSheet();
+        });
+    }
+
+    private void confirmResetSettings() {
+        LinearLayout panel = ui.column();
+        Dialog dialog = settingsSheet("恢复默认设置", panel);
+        TextView message = ui.text("播放方向、画面比例、解码模式、自动连播和弹幕样式会恢复默认值。",
+                13, Ui.MUTED, false);
+        message.setLineSpacing(ui.dp(4), 1);
+        panel.addView(message);
+        ui.space(panel, 14);
+        LinearLayout actions = ui.row();
+        actions.addView(ui.button("取消", "", false, dialog::dismiss),
+                new LinearLayout.LayoutParams(0, ui.dp(47), 1));
+        ui.gap(actions, 8);
+        actions.addView(ui.button("恢复", "check", true, () -> {
+            preferences.values.edit()
+                    .remove("play.autonext").remove("play.portrait")
+                    .remove("play.resize").remove("play.software")
+                    .remove("comments.enabled").remove("comments.opacity")
+                    .remove("comments.area").remove("comments.size")
+                    .remove("comments.offset").apply();
+            dialog.dismiss();
+            refreshSettings();
+        }), new LinearLayout.LayoutParams(0, ui.dp(47), 1));
+        actions.setWeightSum(2);
+        panel.addView(actions);
+    }
+
+    private void aboutSheet() {
+        LinearLayout panel = ui.column();
+        Dialog dialog = settingsSheet("关于潮汐放映", panel);
+        TextView message = ui.text("版本 " + appVersion()
+                        + "\n连接飞牛影视和 danmu_api 的原生 Android 客户端。",
+                14, Ui.MUTED, false);
+        message.setLineSpacing(ui.dp(4), 1);
+        panel.addView(message);
+        ui.space(panel, 14);
+        panel.addView(ui.button("关闭", "", false, dialog::dismiss));
     }
 
     private void enterDemo() {
